@@ -41,7 +41,9 @@ mwa_notify_assert($save_index->invoke(null,$index),'Fixture persisted in databas
 MWA_Audit::notify_new_findings();
 mwa_notify_assert(get_option(MWA_Audit::EMAIL_RESULT)['status']==='sent','New vulnerability triggers notification');
 mwa_notify_assert(count($sent)===1,'Exactly one email was intercepted');
-mwa_notify_assert(strpos($sent[0]['message'],'New vulnerability')!==false,'Notification includes newly discovered vulnerability');
+mwa_notify_assert(strpos($sent[0]['message'],'Fixture Plugin')!==false,'Notification groups findings by product');
+mwa_notify_assert(strpos($sent[0]['message'],'1 distinct vulnerabilities, 1 websites')!==false,'Notification summarizes distinct issues and affected sites');
+mwa_notify_assert(strpos($sent[0]['message'],'New vulnerability')===false,'Notification omits the lengthy per-vulnerability listing');
 MWA_Audit::notify_new_findings();
 mwa_notify_assert(count($sent)===1,'Repeated run does not duplicate notification');
 update_option(MWA_Audit::EMAIL_ENABLED,false,false);
