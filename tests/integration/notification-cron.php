@@ -46,6 +46,16 @@ mwa_notify_assert(strpos($sent[0]['message'],'1 distinct vulnerabilities, 1 webs
 mwa_notify_assert(strpos($sent[0]['message'],'New vulnerability')===false,'Notification omits the lengthy per-vulnerability listing');
 MWA_Audit::notify_new_findings();
 mwa_notify_assert(count($sent)===1,'Repeated run does not duplicate notification');
+$render_table=new ReflectionMethod('MWA_Audit','table');
+$render_table->setAccessible(true);
+$fixture_item=['site'=>'https://fixture.example.test','type'=>'plugin','slug'=>'fixture-plugin','name'=>'Fixture Plugin','version'=>'1.5'];
+ob_start();
+$render_table->invoke(null,[[$fixture_item,$index['plugin/fixture-plugin'][0]],[$fixture_item,$index['plugin/fixture-plugin'][1]]]);
+$table_html=ob_get_clean();
+mwa_notify_assert(substr_count($table_html,'<summary>2 vulnerabilities')===1,'Two vulnerabilities render as one collapsible site/plugin group');
+mwa_notify_assert(substr_count($table_html,'name="finding_key"')===2,'Grouped table preserves both individual finding actions');
+mwa_notify_assert(strpos($table_html,'Existing vulnerability')!==false && strpos($table_html,'New vulnerability')!==false,'Group includes individual advisory titles');
+
 update_option(MWA_Audit::EMAIL_ENABLED,false,false);
 $index['plugin/fixture-plugin'][]=$entry('disabled-id','While disabled');
 mwa_notify_assert($save_index->invoke(null,$index),'Fixture persisted in database cache');
