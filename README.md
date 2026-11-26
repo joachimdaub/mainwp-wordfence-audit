@@ -31,6 +31,8 @@ The scanner runs daily by default and severity enrichment runs on a separate dai
 
 **Email notifications** compare newly confirmed, non-ignored affected-version findings with an existing baseline. The comparison runs daily by default. The first successful comparison creates a baseline without sending an initial batch email. Failed delivery does not consume new findings. Email test delivery is separate from vulnerability data.
 
+The findings table groups results by website and installed plugin/theme; expand a group to inspect individual advisories and use its per-finding Ignore/Unignore actions. New-finding emails summarize affected products and websites rather than listing every site/advisory combination. The full details remain in the dashboard.
+
 The Data sources panel shows compact scanner/severity/next-run timestamps and collapsible diagnostics. Missing, stale or unmatched feed data must never be interpreted as evidence that installed software is safe.
 
 ## Security, privacy and limitations
