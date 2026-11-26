@@ -338,14 +338,33 @@ final class MWA_Audit {
             update_option(self::EMAIL_RESULT,['time'=>time(),'status'=>'invalid_email','count'=>count($new)],false);
             return;
         }
-        $lines=['New, non-ignored WordPress vulnerabilities were detected:',''];
+        // Summarize by product: one issue may affect dozens of MainWP sites.
+        // Keep individual finding keys untouched for baseline, ignores and retries.
+        $groups=[];
+        $affected_sites=[];
         foreach ($new as $row) {
-            $lines[]=$row['site'].' | '.$row['software'].' '.$row['version'].' | '.$row['severity'];
-            $lines[]=$row['title'];
-            $lines[]='';
+            $name=(string)$row['software'];
+            $site=(string)$row['site'];
+            $affected_sites[$site]=true;
+            if (!isset($groups[$name])) $groups[$name]=['count'=>0,'sites'=>[],'issues'=>[],'max'=>'Not rated'];
+            $groups[$name]['count']++;
+            $groups[$name]['sites'][$site]=true;
+            $title=(string)$row['title'];
+            $groups[$name]['issues'][$title]=true;
+            if (self::severity_text_rank($row['severity'])>self::severity_text_rank($groups[$name]['max'])) $groups[$name]['max']=$row['severity'];
         }
-        $lines[]='Review findings: '.self::audit_url();
-        $sent=wp_mail($email,'[MainWP Security Audit] '.count($new).' new vulnerabilities',implode("\n",$lines));
+        uasort($groups,static function($a,$b) { return self::severity_text_rank($b['max'])<=>self::severity_text_rank($a['max']); });
+        $lines=['New, non-ignored WordPress vulnerabilities were detected:',
+            count($new).' affected site/issue matches across '.count($affected_sites).' websites and '.count($groups).' products.',''];
+        $shown=0;
+        foreach ($groups as $name=>$group) {
+            if ($shown++>=10) break;
+            $lines[]=$name.' — '.count($group['issues']).' distinct vulnerabilities, '.count($group['sites']).' websites, highest severity: '.$group['max'].' ('.$group['count'].' matches)';
+        }
+        if (count($groups)>10) $lines[]='... and '.(count($groups)-10).' more products.';
+        $lines[]='';
+        $lines[]='Review individual findings, affected websites and actions: '.self::audit_url();
+        $sent=wp_mail($email,'[MainWP Security Audit] '.count($new).' new findings on '.count($affected_sites).' sites',implode("\n",$lines));
         if ($sent) {
             update_option(self::KNOWN,array_keys($found),false);
             update_option(self::EMAIL_RESULT,['time'=>time(),'status'=>'sent','count'=>count($new)],false);
@@ -1007,6 +1026,13 @@ final class MWA_Audit {
         }
         return $idx;
     }
+    private static function severity_text_rank($severity) {
+        $severity=(string)$severity;
+        foreach (['Critical'=>5,'High'=>4,'Medium'=>3,'Low'=>2,'Informational'=>1] as $label=>$rank) {
+            if (strpos($severity,$label)===0) return $rank;
+        }
+        return 0;
+    }
     private static function severity_rank($v) {
         $severity=self::severity($v);
         if (strpos($severity,'Critical')===0) return 5;
@@ -1322,15 +1348,34 @@ final class MWA_Audit {
         echo '<p><em>Kein Treffer bedeutet nur: In dieser Feed-Version wurde keine passende bekannte Schwachstelle erkannt. Das ist keine Sicherheitsgarantie.</em></p></div>';
     }
     private static function table($rows, $restore=false) {
-        echo '<table class="widefat striped"><thead><tr><th>Website</th><th>Type / Plugin or Theme</th><th>Version</th><th>Severity</th><th>Vulnerability</th><th>Actions</th></tr></thead><tbody>';
-        if (!$rows) echo '<tr><td colspan="6">No entries</td></tr>';
+        // Group visible rows by site and installed software; the filters and per-finding
+        // Ignore/Unignore actions still operate on the original individual records.
+        $groups=[];
         foreach ($rows as $pair) {
             list($item,$v)=$pair;
-            echo '<tr><td>'.esc_html($item['site']).'</td><td>'.esc_html($item['type'].' / '.$item['name'].' ('.$item['slug'].')').'</td><td>'.esc_html($item['version']).'</td><td>'.esc_html(self::severity($v)).'</td><td>'.self::safe_finding_title($v['row']['title']??(string)$v['id']).'</td><td>';
-            self::action_form(self::finding_key($item,$v),$restore?'restore':'ignore',$restore?'Unignore':'Ignore');
-            // Navigate to MainWP for updates; never perform remote updates here.
-            echo ' <a class="button button-small" href="'.esc_url(admin_url('admin.php?page=managesites')).'">Open MainWP</a>';
-            echo '</td></tr>';
+            $key=$item['site']."\\0".$item['type']."\\0".$item['slug']."\\0".$item['version'];
+            if (!isset($groups[$key])) $groups[$key]=['item'=>$item,'rows'=>[],'max'=>'Not rated'];
+            $groups[$key]['rows'][]=$pair;
+            $severity=self::severity($v);
+            if (self::severity_text_rank($severity)>self::severity_text_rank($groups[$key]['max'])) $groups[$key]['max']=$severity;
+        }
+        echo '<table class="widefat striped"><thead><tr><th>Website</th><th>Plugin or Theme</th><th>Version</th><th>Highest severity</th><th>Findings</th></tr></thead><tbody>';
+        if (!$groups) echo '<tr><td colspan="5">No entries</td></tr>';
+        foreach ($groups as $group) {
+            $item=$group['item'];
+            $details=count($group['rows']);
+            echo '<tr><td>'.esc_html($item['site']).'</td><td>'.esc_html($item['type'].' / '.$item['name'].' ('.$item['slug'].')').'</td><td>'.esc_html($item['version']).'</td><td>'.esc_html($group['max']).'</td><td>';
+            echo '<details><summary>'.esc_html((string)$details).' '.($details===1?'vulnerability':'vulnerabilities').' — show details</summary>';
+            echo '<table class="widefat" style="margin-top:8px"><thead><tr><th>Severity</th><th>Vulnerability / advisory ID</th><th>Actions</th></tr></thead><tbody>';
+            foreach ($group['rows'] as $pair) {
+                list($finding_item,$v)=$pair;
+                echo '<tr><td>'.esc_html(self::severity($v)).'</td><td>'.self::safe_finding_title($v['row']['title']??(string)$v['id']);
+                echo '<br><small>Advisory: '.esc_html((string)$v['id']).'</small></td><td>';
+                self::action_form(self::finding_key($finding_item,$v),$restore?'restore':'ignore',$restore?'Unignore':'Ignore');
+                echo ' <a class="button button-small" href="'.esc_url(admin_url('admin.php?page=managesites')).'">Open MainWP</a>';
+                echo '</td></tr>';
+            }
+            echo '</tbody></table></details></td></tr>';
         }
         echo '</tbody></table>';
     }
